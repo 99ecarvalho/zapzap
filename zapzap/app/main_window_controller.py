@@ -1,16 +1,13 @@
 import sys
 from gettext import gettext as _
 
-from PyQt6.QtCore import QBuffer
 from PyQt6.QtCore import QEvent
-from PyQt6.QtCore import QIODevice
 from PyQt6.QtCore import QRectF
 from PyQt6.QtCore import QTimer
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QActionGroup
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtGui import QShortcut
-from PyQt6.QtGui import QImage
 from PyQt6.QtGui import QPainter
 from PyQt6.QtGui import QPen
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QWidget
@@ -18,6 +15,10 @@ from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QWidget
 from zapzap.app.window_lifecycle import WindowLifecycle
 from zapzap.assets.icons.system_icon import SystemIcon
 from zapzap.core.config.settings.appearance import AppearanceSettings
+from zapzap.core.config.settings.notifications import (
+    NotificationSettings,
+    notification_settings_events,
+)
 from zapzap.core.config.settings.system import SystemSettings
 from zapzap.core.theme.theme_manager import ThemeManager
 from zapzap.core.update_checker import UpdateChecker, UpdateState
@@ -30,6 +31,9 @@ from zapzap.features.downloads.download_manager import DownloadManager
 from zapzap.features.downloads.ui.downloads_menu import (
     DownloadsPopover,
     DownloadsWindow,
+)
+from zapzap.features.notifications.do_not_disturb_monitor import (
+    DoNotDisturbMonitor,
 )
 from zapzap.features.settings.shell.settings_controller import SettingsController
 from zapzap.features.shortcuts.controller import ShortcutsController
@@ -125,6 +129,14 @@ class MainWindowController(MainWindowView):
             webview_factory=webview_factory,
             user_provider=user_provider,
         )
+        self._notification_settings = NotificationSettings()
+        self._dnd_monitor = DoNotDisturbMonitor(self)
+        self._dnd_monitor.changed.connect(self._sync_notification_sound)
+        notification_settings_events.respect_dnd_changed.connect(
+            self._sync_notification_sound
+        )
+        self._dnd_monitor.start()
+        self._sync_notification_sound()
         self.floating_monitoring_panel = FloatingMonitoringPanel()
         self.destroyed.connect(self.floating_monitoring_panel.deleteLater)
         self._setup_floating_monitoring_panel()
@@ -157,77 +169,12 @@ class MainWindowController(MainWindowView):
             else UpdateChecker(self.update_state, self)
         )
         self.app_settings = None
-        self._last_sanitized_key = None
-        self._clipboard_generation = 0
         self._send_message_dialog = None
         self.theme_action_group = None
         self._setup_ui()
-        QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
         self.update_state.changed.connect(self._on_update_info_changed)
         self._on_update_info_changed(self.update_state.info)
         QTimer.singleShot(0, self.update_checker.start_once)
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        # For #509: Use delayed clipboard access to avoid race condition with wayland comp
-        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            clipboard = QApplication.clipboard()
-            if not clipboard.image().isNull():
-                QTimer.singleShot(50, self._on_paste)
-
-    def _on_paste(self):
-        clipboard = QApplication.clipboard()
-
-        # Our own selection is already normalized. On Wayland, ownership is
-        # still reported briefly after refocus, before a newer selection from
-        # another client arrives; writing back then replaces it (#969).
-        if clipboard.ownsClipboard():
-            return
-
-        generation = self._clipboard_generation
-        mime_data = clipboard.mimeData()
-
-        # Spreadsheet/rich-text clipboards may expose an image preview too.
-        # Keep their text representation intact for Ctrl+Shift+V.
-        if mime_data is not None and mime_data.hasText():
-            return
-
-        image = clipboard.image()
-        if image.isNull():
-            return
-
-        # Avoid processing the same image multiple times
-        if image.cacheKey() == self._last_sanitized_key:
-            return
-
-        self._last_sanitized_key = image.cacheKey()
-
-        # Same logic as before but in RAM (privacy+speed)
-        # Converts clipboard image to standardized PNG format that QWebEngine can read
-        buffer = QBuffer()
-        try:
-            buffer.open(QIODevice.OpenModeFlag.ReadWrite)
-            if image.save(buffer, "PNG"):
-                clean_img = QImage()
-                clean_img.loadFromData(buffer.data(), "PNG")
-                QTimer.singleShot(
-                    0,
-                    lambda img=clean_img.copy(): self._write_normalized_image(
-                        img, generation
-                    ),
-                )
-        finally:
-            buffer.close()
-
-    def _on_clipboard_changed(self):
-        self._clipboard_generation += 1
-
-    def _write_normalized_image(self, image, generation):
-        # Re-encoding a large image takes hundreds of milliseconds. If another
-        # selection arrived meanwhile, writing would replace it (#969).
-        if generation != self._clipboard_generation:
-            return
-        QApplication.clipboard().setImage(image)
 
     # === Configuração Inicial ===
 
@@ -280,6 +227,13 @@ class MainWindowController(MainWindowView):
             return False
         paste = getattr(page, "paste_as_plain_text", None)
         return bool(callable(paste) and paste())
+
+    def _sync_notification_sound(self, *_args) -> None:
+        """Silence WhatsApp's message tone only while DND is on and respected."""
+        self.browser.set_notification_sound_suppressed(
+            self._notification_settings.respect_dnd
+            and self._dnd_monitor.active
+        )
 
     def toggle_audio_muted(self):
         """Toggle the persistent application-wide mute override."""

@@ -92,6 +92,7 @@ class BrowserController(BrowserView):
             else load_webview_factory()
         )
         self._user_provider = user_provider
+        self._notification_sound_suppressed = False
         self._configure_sidebar_appearance()
         self._sidebar_expanded_width = 72
         self._sidebar_animation_group = None
@@ -344,8 +345,22 @@ class BrowserController(BrowserView):
         else:
             users = self._user_provider()
 
+        single_process = User.is_single_process_mode()
+        active_assigned = False
+        extra_enabled_disabled = False
         for user in users:
+            if single_process and user.enable:
+                if active_assigned:
+                    user.enable = False
+                    if hasattr(user, "save"):
+                        user.save()
+                    extra_enabled_disabled = True
+                else:
+                    active_assigned = True
             self._add_page(user)
+
+        if extra_enabled_disabled:
+            AlertManager.single_process_account_limit(self)
 
     def _create_user_in_first_access(self):
         """Cria o usuário no primeiro acesso."""
@@ -363,6 +378,9 @@ class BrowserController(BrowserView):
 
     def add_new_user(self, new_user=None):
         """Adiciona um novo usuário e cria a página correspondente."""
+        if User.is_single_process_mode() and len(self._accounts) >= 1:
+            AlertManager.limit_users(self)
+            return
 
         if not new_user:
             new_user = User.create_new_user()
@@ -427,6 +445,9 @@ class BrowserController(BrowserView):
             set_muted = getattr(page, "set_audio_muted", None)
             if callable(set_muted):
                 set_muted(SystemSettings().audio_muted)
+            set_tone = getattr(page, "set_notification_sound_suppressed", None)
+            if callable(set_tone):
+                set_tone(self._notification_sound_suppressed)
             page.update_button_signal.connect(
                 lambda _position, count, entry=runtime: (
                     self._update_runtime_notifications(entry, count)
@@ -494,6 +515,21 @@ class BrowserController(BrowserView):
         """Habilita ou desabilita uma página com base no status do usuário."""
         runtime = self._accounts.get(user.id)
         if runtime is None or runtime.state is AccountLifecycle.REMOVED:
+            return
+        if (
+            user.enable
+            and User.is_single_process_mode()
+            and any(
+                entry.user.id != user.id and entry.page is not None
+                for entry in self._accounts.values()
+            )
+        ):
+            user.enable = False
+            if hasattr(user, "save"):
+                user.save()
+            runtime.user = user
+            runtime.button.user = user
+            AlertManager.limit_users(self)
             return
         runtime.user = user
         runtime.button.user = user
@@ -730,6 +766,16 @@ class BrowserController(BrowserView):
             setter = getattr(runtime.page, "set_audio_muted", None)
             if callable(setter):
                 setter(bool(muted))
+
+    def set_notification_sound_suppressed(self, suppressed: bool) -> None:
+        """Silence the message tone of every live account (not persisted)."""
+        self._notification_sound_suppressed = bool(suppressed)
+        for runtime in self._active_runtimes():
+            setter = getattr(
+                runtime.page, "set_notification_sound_suppressed", None
+            )
+            if callable(setter):
+                setter(self._notification_sound_suppressed)
 
     def set_resizable_chat_list_enabled(self, enabled: bool) -> None:
         """Apply the chat list resizing preference to every live account."""
