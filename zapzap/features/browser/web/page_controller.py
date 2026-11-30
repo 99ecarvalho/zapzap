@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PyQt6.QtWebEngineCore import QWebEnginePage
 from PyQt6.QtWebEngineCore import QWebEngineSettings
+from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import QTimer
 from PyQt6.QtCore import QUrl
@@ -51,13 +52,13 @@ def _choose_files_with_system_dialog(parent, mode, old_files=()):
     selection_mode = QWebEnginePage.FileSelectionMode
     if mode == selection_mode.FileSelectOpen:
         file_path, _selected_filter = QFileDialog.getOpenFileName(
-            parent, "", directory, "", options
+            parent, "", directory, "", options=options
         )
         return [file_path] if file_path else []
 
     if mode == selection_mode.FileSelectOpenMultiple:
         file_paths, _selected_filter = QFileDialog.getOpenFileNames(
-            parent, "", directory, "", options
+            parent, "", directory, "", options=options
         )
         return file_paths
 
@@ -69,7 +70,7 @@ def _choose_files_with_system_dialog(parent, mode, old_files=()):
 
     if mode == selection_mode.FileSelectSave:
         file_path, _selected_filter = QFileDialog.getSaveFileName(
-            parent, "", directory, "", options
+            parent, "", directory, "", options=options
         )
         return [file_path] if file_path else []
 
@@ -144,7 +145,7 @@ class PageController(QWebEnginePage):
             return super().chooseFiles(mode, oldFiles, acceptedMimeTypes)
 
         return _choose_files_with_system_dialog(
-            self.view(), mode, oldFiles or ()
+            QWebEngineView.forPage(self), mode, oldFiles or ()
         )
 
     def _open_external_url(self, url: QUrl, page=None):
@@ -395,6 +396,13 @@ class PageController(QWebEnginePage):
             frame,
             feature,
             Policy.PermissionGrantedByUser if allow else Policy.PermissionDeniedByUser,
+        )
+
+    def set_notification_sound_suppressed(self, suppressed: bool) -> None:
+        """Push the state to the already loaded document's sound guard."""
+        state = "true" if suppressed else "false"
+        self.runJavaScript(
+            "window.__zapzapNotificationSound?.setSuppressed(" + state + ")"
         )
 
     def _on_load_finished(self, success):

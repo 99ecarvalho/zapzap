@@ -1,12 +1,14 @@
 """Regression tests for WebEngine file selection and Flatpak file drops."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
-from PyQt6.QtCore import QMimeData, QPointF, QStandardPaths, Qt, QUrl
+from PyQt6.QtCore import QMetaObject, QMimeData, QPointF, QStandardPaths, Qt, QTimer, QUrl
 from PyQt6.QtGui import QDropEvent
 from PyQt6.QtWebEngineCore import QWebEnginePage
+from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QFileDialog
 
 from qt_test_case import QtTestCase
@@ -23,7 +25,7 @@ from zapzap.features.browser.web.web_view import (
 from zapzap.core.environment.setup_manager import SetupManager
 
 
-class WebEngineFileChooserTests(unittest.TestCase):
+class WebEngineFileChooserTests(QtTestCase):
 
     def setUp(self):
         self.parent = object()
@@ -52,7 +54,7 @@ class WebEngineFileChooserTests(unittest.TestCase):
             "",
             "/mnt/media",
             "",
-            QFileDialog.Option(0),
+            options=QFileDialog.Option(0),
         )
 
     def test_multiple_files_respect_non_native_dialog_preference(self):
@@ -80,7 +82,7 @@ class WebEngineFileChooserTests(unittest.TestCase):
             "",
             "",
             "",
-            QFileDialog.Option.DontUseNativeDialog,
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
 
     def test_upload_folder_and_save_modes(self):
@@ -125,24 +127,56 @@ class WebEngineFileChooserTests(unittest.TestCase):
             )
 
         save_file.assert_called_once_with(
-            self.parent, "", "", "", QFileDialog.Option(0)
+            self.parent, "", "", "", options=QFileDialog.Option(0)
         )
         self.assertEqual(selected, [])
 
     def test_page_controller_uses_system_dialog_for_webengine_requests(self):
         mode = QWebEnginePage.FileSelectionMode.FileSelectOpen
-        fake_page = SimpleNamespace(view=lambda: self.parent)
+        view = QWebEngineView()
+        page = PageController(view)
+        view.setPage(page)
         with patch.object(
             page_controller_module,
             "_choose_files_with_system_dialog",
             return_value=["/mnt/media/document.pdf"],
         ) as choose_files:
-            result = PageController.chooseFiles(
-                fake_page, mode, [], ["application/pdf"]
-            )
+            result = page.chooseFiles(mode, [], ["application/pdf"])
 
         self.assertEqual(result, ["/mnt/media/document.pdf"])
-        choose_files.assert_called_once_with(self.parent, mode, ())
+        choose_files.assert_called_once_with(view, mode, ())
+
+    def test_multiple_file_picker_accepts_a_pdf(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "report 8 .pdf"
+            path.write_bytes(b"%PDF-1.4\n")
+
+            def select_pdf():
+                dialog = self.app.activeModalWidget()
+                dialog.selectFile(str(path))
+                QMetaObject.invokeMethod(dialog, "accept")
+                if dialog.isVisible():
+                    dialog.reject()
+
+            timer = QTimer()
+            timer.setSingleShot(True)
+            timer.timeout.connect(select_pdf)
+            timer.start(0)
+            try:
+                with patch.object(
+                    page_controller_module,
+                    "SystemSettings",
+                    return_value=SimpleNamespace(dont_use_native_dialog=True),
+                ):
+                    result = _choose_files_with_system_dialog(
+                        None,
+                        QWebEnginePage.FileSelectionMode.FileSelectOpenMultiple,
+                        [str(path)],
+                    )
+            finally:
+                timer.stop()
+
+        self.assertEqual(result, [str(path)])
 
 
 class FlatpakFileDropTests(QtTestCase):

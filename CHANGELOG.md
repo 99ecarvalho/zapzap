@@ -13,12 +13,61 @@ releases and the AppStream metadata.
 
 ## [7.5.2] - In development
 
+### Added
+
+- Respect the system Do Not Disturb status for WhatsApp Web's message tone
+  (#896, #624). A new QtDBus monitor follows the notification server's
+  `Inhibited` property (KDE Plasma) and the portal show-banners setting
+  (GNOME), including when the notification server disappears or restarts.
+  While Do Not Disturb is on and the new "Respect Do Not Disturb"
+  notification setting (enabled by default) is active, an injected script
+  makes the page's `play()` a no-op for WhatsApp Web's message tone only, so
+  calls, voice notes and videos keep their sound. The state is baked into
+  the script source so reloads start with the right value. Cover the
+  monitor, the tone guard against a real WebEngine and the settings UI with
+  regression tests, translate the two new strings for Italian and Brazilian
+  Portuguese and document the manual validation.
+
 ### Fixed
 
+- Prevent QtWebEngine `SIGABRT` (`Single mode supports only single profile.`)
+  when Single Process mode (`performance/single_process` or `--single-process`)
+  is active. Cap the effective account limit to 1 in Single Process mode,
+  display a warning dialog explaining the single-profile limitation when trying
+  to add or enable a second account or when enabling Single Process mode with
+  multiple existing accounts, and automatically disable extra active accounts
+  on startup if Single Process mode is already configured. Add regression tests
+  for account creation, browser startup/activation, and performance settings.
+- Show the contact or group photo in Linux notifications when the chat name
+  contains a slash, such as `Class 25/26`. The photo was saved under the chat
+  name, so the slash pointed into a missing subdirectory and the save failed.
+  The Flatpak portal backend then sent the notification with no icon at all
+  instead of falling back to the app icon like the Freedesktop backend does.
+  Replace slashes in the file name, restore the app-icon fallback in the portal
+  backend and add regression tests for both.
+- Keep notification photos enabled for the whole session in the Flatpak. The
+  portal backend turned the icon field off whenever a notification was sent
+  without an icon, even when the portal had never rejected one, so a single
+  photo that failed to render removed photos from every later notification
+  until ZapZap restarted. Now it only learns from fields it actually sent, with
+  a regression test.
+- Paste images copied with "Copy image" in Chromium-based browsers (Chrome,
+  Brave, Vivaldi) (#284, #974). Qt WebEngine gave the page no file for these
+  clipboards, and the image normalization on window focus skipped them because
+  Qt's `hasText()` is also true when the clipboard only holds URLs. Ctrl+V,
+  Shift+Insert and the context menu Paste now read the image bytes directly
+  when the clipboard holds an image and no text or copied files, and hand them
+  to WhatsApp Web as a file in a paste event, with a drop on the open chat as
+  fallback. Everything else still uses the normal paste. The normalization on
+  focus is removed, so ZapZap no longer writes to the clipboard when it gains
+  focus (#498, #523, #969). Its tests are replaced with tests for the new
+  selection rules and for the paste script in a real WebEngine page.
 - Route WebEngine file selection through Qt's platform file dialog without
   MIME filters, allowing Flatpak portals to grant access to files outside the
   sandbox's shared folders. When dropping files from other locations in
   Flatpak, confirm them through the same portal before forwarding the drop.
+  Use the Qt 6 view lookup and pass dialog options by keyword to avoid
+  aborting when opening the attachment picker.
 
 ## [7.5.1] - 2026-10-15
 

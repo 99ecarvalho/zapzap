@@ -120,7 +120,7 @@ documente o que ele protege.
 | `test_browser_account_lifecycle.py` | registro estável, criação lazy de contas desativadas, isolamento/retentativa de perfil com erro, reativação, remoção, notificações e encerramento idempotente |
 | `test_browser_page_button_ui.py` | avatar sem número, grayscale de conta desativada, ponto de estado, card, temas, escala e clique |
 | `test_check_box.py` | API, variantes, tamanhos, pintura, temas, tri-state, mouse, teclado e acessibilidade do CheckBox |
-| `test_clipboard_image_normalization.py` | normalização da imagem do clipboard ao ativar a janela, sem regravar seleção própria do ZapZap, sem substituir uma seleção mais nova recebida durante a recodificação e sem descartar formatos de texto |
+| `test_clipboard_image_paste.py` | colagem de imagem do clipboard sem regravá-lo: seleção "Copiar imagem" de navegador aceita apesar de `hasText()`, texto real e arquivos locais mantêm a colagem nativa, bytes originais preservados, limite de tamanho, e script real no WebEngine entregando o `File` por paste, com fallback por drop e resultado `none` |
 | `test_component_typography.py` | pesos de fonte de primitives, menus, combos, atalhos e tabs |
 | `test_custom_js_injection.py` | JavaScript customizado executado sob CSP com nonce, um arquivo por chamada, escopo global compartilhado e arquivo quebrado sem afetar os demais |
 | `test_debugging_settings_ui.py` | manutenção, relatórios, informações de runtime, cópia e feedback |
@@ -145,6 +145,8 @@ documente o que ele protege.
 | `test_memory_benchmark.py` | procfs/USS, schema JSON/CSV/Markdown, isolamento WebEngine, factory stub, cenários e comparação relativa |
 | `test_native_titlebar_theme.py` | sincronização do esquema claro/escuro com decorações nativas, modo automático e fallback para Qt antigo |
 | `test_network_privacy_settings_ui.py` | proxy exclusivamente global, strict proxy, credenciais, aplicar/descartar, feedback de falha do Qt, restauração e WebRTC |
+| `test_do_not_disturb_monitor.py` | detecção do Não Perturbe (`Inhibited` e `show-banners`), transições e leitura tolerante de respostas D-Bus |
+| `test_notification_sound_guard.py` | script que silencia só o toque de mensagem (WebEngine real: voz, vídeo, chamada e anexados passam) e propagação do Não Perturbe a todas as contas |
 | `test_notification_sound_setting.py` | mapeamento de som e tipos dos hints Portal/Freedesktop |
 | `test_notification_window_activation.py` | conexão QtDBus, tokens Portal/Wayland, startup X11, foco e limpeza |
 | `test_notifications_settings_ui.py` | rótulos, dependências, privacidade, som e lembrete de apoio |
@@ -173,8 +175,8 @@ documente o que ele protege.
 | `test_unix_signal_shutdown.py` | ponte POSIX, restauração do estado global e `SIGTERM` real chegando a `aboutToQuit` em subprocesso isolado |
 | `test_update_checker.py` | versões, política de builds, respostas/falhas assíncronas, metadados seguros e popover acessível compartilhado entre sidebar e Sobre |
 | `test_webengine_diagnostics.py` | assinatura fatal por thread/sinal, ambiente da sessão anterior, rotação/truncamento/legado, trace opt-in limitado, falhas de I/O e variantes WebView em processos novos |
-| `test_webengine_file_upload.py` | modos do seletor WebEngine sem filtro MIME, escolha de arquivos/pastas, respeito à preferência de diálogo Qt e confirmação via portal de drops externos no Flatpak |
-| `test_whatsapp_app_lock.py` | botão acessível da sidebar, conta ativa, foco, sequência Qt nativa e estados transitórios do  WebView |
+| `test_webengine_file_upload.py` | modos do seletor WebEngine sem filtro MIME, escolha de arquivos/pastas, diálogo Qt real, associação entre página e vista WebEngine e confirmação via portal de drops externos no Flatpak |
+| `test_whatsapp_app_lock.py` | botão acessível da sidebar, conta ativa, foco, sequência Qt nativa e estados transitórios do WebView |
 | `test_window_state_restore.py` | ciclo de vida compartilhado, restauração normal, maximizada e fullscreen e destruição segura do host CSR |
 | `test_windows_packaging.py` | matriz nativa x86_64/ARM64, arquitetura do Python e nomes dos executáveis Windows |
 
@@ -188,7 +190,7 @@ documente o que ele protege.
 - `test_browser_grid_view_ui.py`
 - `test_browser_page_button_ui.py`
 - `test_check_box.py`
-- `test_clipboard_image_normalization.py`
+- `test_clipboard_image_paste.py`
 - `test_component_typography.py`
 - `test_custom_js_injection.py`
 - `test_debugging_settings_ui.py`
@@ -197,6 +199,7 @@ documente o que ele protege.
 - `test_dictionary_manager.py`
 - `test_dictionary_options.py`
 - `test_display_backend.py`
+- `test_do_not_disturb_monitor.py`
 - `test_documentation_structure.py`
 - `test_donations_page.py`
 - `test_download_settings.py`
@@ -212,6 +215,7 @@ documente o que ele protege.
 - `test_memory_benchmark.py`
 - `test_native_titlebar_theme.py`
 - `test_network_privacy_settings_ui.py`
+- `test_notification_sound_guard.py`
 - `test_notification_sound_setting.py`
 - `test_notification_window_activation.py`
 - `test_notifications_settings_ui.py`
@@ -398,22 +402,22 @@ Use uma conversa de teste e uma sessão gráfica real.
    atalho sem formatação usa apenas a apresentação textual compatível com o
    campo de mensagem.
 
-## Validação manual da normalização de imagens do clipboard
+## Validação manual da colagem de imagens do clipboard
 
 Use uma sessão gráfica real, de preferência Wayland, e imagens sem dados
 sensíveis.
 
-1. Copie uma imagem em um navegador, ative o ZapZap e cole-a com **Ctrl+V** em
-   uma conversa de teste; a imagem deve ser anexada normalmente.
-2. Com o ZapZap focado e dono dessa imagem, capture uma área da tela com a
-   ferramenta do compositor que copia para o clipboard. Depois que o foco
-   voltar ao ZapZap, cole em outro aplicativo e confirme que a nova captura
-   permanece no clipboard, não a imagem anterior.
-3. Alterne o foco entre o ZapZap e outra janela várias vezes e confirme, por
+1. Use **Copiar imagem** em Chrome/Chromium, Brave ou Vivaldi e cole com
+   **Ctrl+V** em uma conversa de teste; a prévia de anexo do WhatsApp deve
+   abrir com a imagem uma única vez. Repita pelo item **Colar** do menu de
+   contexto e com uma captura de tela copiada pela ferramenta do compositor.
+2. Copie um arquivo de imagem no gerenciador de arquivos e cole; o
+   comportamento nativo deve continuar anexando o arquivo.
+3. Copie células do LibreOffice Calc e cole com **Ctrl+V**; o comportamento
+   normal do WhatsApp Web deve permanecer inalterado.
+4. Alterne o foco entre o ZapZap e outra janela várias vezes e confirme, por
    exemplo com `wl-paste --watch` ou um gerenciador de clipboard, que o ZapZap
-   não regrava uma imagem que já é sua.
-4. Copie células do LibreOffice Calc, ative o ZapZap e confirme que outro
-   aplicativo ainda recebe o texto, não somente uma imagem.
+   não escreve no clipboard em nenhum momento.
 
 ## Validação manual do mute global
 
@@ -428,6 +432,20 @@ sensíveis.
 4. Reinicie o ZapZap e confirme que o estado de mute persiste. Desative o mute e
    confirme que a preferência anterior de som de notificações volta a valer sem
    ter sido alterada.
+
+## Validação manual do Não Perturbe
+
+Exige sessão gráfica real (KDE Plasma ou GNOME); `offscreen` não prova nada
+aqui.
+
+1. Com **Respeitar Não perturbe** ligado e o Não Perturbe do desktop ativo,
+   envie uma mensagem à conta com a janela sem foco: não deve haver toque.
+2. No mesmo estado, reproduza um áudio de voz e um vídeo e receba uma chamada:
+   voz, vídeo e toque de chamada devem tocar normalmente.
+3. Desative o Não Perturbe sem reiniciar: o toque volta na mensagem seguinte.
+4. Desligue a opção com o Não Perturbe ativo: o toque volta imediatamente.
+5. No GNOME, confirme se o portal expõe `show-banners`; se não expuser, a
+   detecção não funciona ali (não verificado).
 
 ## Validação manual do proxy estrito
 
